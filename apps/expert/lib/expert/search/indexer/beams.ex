@@ -6,6 +6,7 @@ defmodule Expert.Search.Indexer.Beams do
   alias Expert.Search.Indexer.BeamFile
   alias Expert.Search.Indexer.Manifest
   alias Expert.Search.Indexer.ModuleRegistry
+  alias Expert.Search.Indexer.Paths
   alias Expert.Search.Subject
   alias Forge.Document.Position
   alias Forge.Document.Range
@@ -168,11 +169,11 @@ defmodule Expert.Search.Indexer.Beams do
     entries =
       Enum.flat_map(results, fn
         {:indexed, _source_path, metadata, integration_entries, manifest_entry} ->
-          entries_from_metadata(
-            metadata,
-            Map.get(source_lines_by_path, source_path, %{}),
-            application(manifest_entry, opts)
-          ) ++ integration_entries
+          application = application(manifest_entry, opts)
+          source_lines = Map.get(source_lines_by_path, source_path, %{})
+
+          entries_from_metadata(metadata, source_lines, application) ++
+            Enum.map(integration_entries, &%{&1 | application: application})
       end)
 
     [Entry.block_structure(source_path, %{root: %{}}) | entries]
@@ -207,7 +208,11 @@ defmodule Expert.Search.Indexer.Beams do
     metadata =
       case Map.get(metadata, "file") do
         path when is_binary(path) ->
-          project_file = Project.project_file(path, opts[:deps_path])
+          project_file =
+            path
+            |> Project.project_file(opts[:deps_path])
+            |> Paths.workspace_path(opts[:root_mapping])
+
           Map.put(metadata, "file", Forge.Path.native(project_file))
 
         _ ->
@@ -222,8 +227,11 @@ defmodule Expert.Search.Indexer.Beams do
         {:ok, manifest_entry} =
           Manifest.Entry.beam(beam_path, source_path, beam_stat, source_stat_result)
 
+        # the compiler's trace of the module is next to its beam
+        integration_metadata = Map.put(metadata, "beam_path", beam_path)
+
         integration_entries =
-          integration_entries(beam, exports, metadata, source_path, opts[:project])
+          integration_entries(beam, exports, integration_metadata, source_path, opts[:project])
 
         [{:indexed, source_path, metadata, integration_entries, manifest_entry}]
 
